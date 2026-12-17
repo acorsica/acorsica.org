@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node cycle.mjs && node enrollment.mjs",
+    "test": "node cycle.mjs && node enrollment.mjs && node integrated.mjs",
     "test:oauth": "node cycle.mjs",
-    "test:enrollment": "node enrollment.mjs"
+    "test:enrollment": "node enrollment.mjs",
+    "test:integrated": "node integrated.mjs"
   },
   "engines": {
     "node": ">=24"
@@ -14,6 +15,9 @@
   "dependencies": {
     "jose": "6.2.17",
     "oidc-provider": "9.16.1",
-    "better-auth": "1.7.30"
+    "better-auth": "1.7.30",
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/mcp": "1.7.30",
+    "@better-auth/oauth-provider": "1.7.30"
   }
 }
