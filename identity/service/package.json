@@ -8,8 +8,9 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs",
-    "test:https": "node https-probe.mjs"
+    "test": "node test.mjs && node personal-codes.test.mjs",
+    "test:https": "node https-probe.mjs",
+    "test:3code": "node personal-codes.test.mjs"
   },
   "dependencies": {
     "better-auth": "1.7.30",
