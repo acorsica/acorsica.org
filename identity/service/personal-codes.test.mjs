@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {formatCode,normalizeCode,generateCode,ALPHABET} from './threecode.mjs';
-import {allocatePersonalCode,migratePersonalCodes} from './personal-codes.mjs';
+import {allocatePersonalCode,migratePersonalCodes,linkVerifiedEmail,resolveVerifiedEmail,importConfirmedIdentity} from './personal-codes.mjs';
 import {createIdentity} from './provider.mjs';
 
 function open(path) {const db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;');return db;}
@@ -56,5 +56,22 @@ if (!isMainThread) {
     const events=db.prepare('SELECT * FROM threecode_events ORDER BY sequence').all();assert.equal(events.length,6);assert.ok(events.every(e=>e.event_type==='allocated'&&e.event_id&&Number.isFinite(Date.parse(e.occurred_at))));assert.equal(new Set(events.map(e=>e.event_id)).size,6);assert.equal(events[0].proof_ref,'fixture:verification');assert.ok(events.every(e=>!JSON.stringify(e).includes('@')));
     db.close();db=open(path);migratePersonalCodes(db);assert.equal(allocatePersonalCode(db,alice,{draw:noDraw}).code,codeA);assert.deepEqual(db.prepare('SELECT * FROM threecode_events ORDER BY sequence').all(),events);pass('code and private event history survive contact change and database restart');
     const other=open(':memory:');try{other.exec('CREATE TABLE user(id TEXT PRIMARY KEY,emailVerified INTEGER); INSERT INTO user VALUES (\'other\',1);');migratePersonalCodes(other);assert.equal(allocatePersonalCode(other,'other',{draw:()=>codeA}).code,codeA);assert.notEqual(new URL('/'+codeA,'https://identity.example.invalid').href,new URL('/'+codeA,'https://other.example.invalid').href);}finally{other.close();}pass('independent issuers may allocate the same short code with distinct qualified references');
+    const alias='alice-other@example.invalid';const before=count('threecode_events');
+    assert.deepEqual(linkVerifiedEmail(db,alice,alias,'fixture:verified-alias'),{created:true});
+    assert.deepEqual(resolveVerifiedEmail(db,'ALICE-OTHER@example.invalid'),{recordId:alice,code:codeA});
+    assert.deepEqual(resolveVerifiedEmail(db,'alice-new@example.invalid'),{recordId:alice,code:codeA});
+    assert.deepEqual(linkVerifiedEmail(db,alice,alias,'fixture:verified-alias'),{created:false});assert.equal(count('threecode_events'),before+1);
+    assert.throws(()=>linkVerifiedEmail(db,dan,alias,'fixture:other'),/email_already_linked/);assert.throws(()=>linkVerifiedEmail(db,dan,'alice-new@example.invalid','fixture:other'),/email_already_linked/);
+    assert.throws(()=>db.prepare('UPDATE user SET email=? WHERE id=?').run(alias,dan),/email_already_linked/);
+    assert.throws(()=>db.prepare('INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES (?,?,?,?,?,?)').run('conflict','Fixture',alias,0,new Date().toISOString(),new Date().toISOString()),/email_already_linked/);
+    assert.equal(resolveVerifiedEmail(db,'unknown@example.invalid'),null);assert.equal(count('threecode_events'),before+1);pass('two verified addresses resolve to one code; replay and cross-account alias conflicts rejected');
+    const owner={recordId:'fixture-owner',name:'Fixture',email:'owner@example.invalid',proofRef:'fixture:external-subject',aliases:[{email:'owner-alias@example.invalid',proofRef:'fixture:external-alias'}]};
+    const imp=importConfirmedIdentity(db,owner);assert.ok(imp.created);assert.deepEqual(importConfirmedIdentity(db,owner),{code:imp.code,created:false});
+    assert.equal(resolveVerifiedEmail(db,owner.email).code,imp.code);assert.equal(resolveVerifiedEmail(db,owner.aliases[0].email).code,imp.code);
+    assert.equal(db.prepare('SELECT count(*) n FROM account WHERE userId=?').get(owner.recordId).n,0);assert.equal(db.prepare('SELECT count(*) n FROM session WHERE userId=?').get(owner.recordId).n,0);
+    assert.deepEqual(db.prepare('SELECT event_type FROM threecode_events WHERE record_id=? ORDER BY sequence').all(owner.recordId).map(x=>x.event_type),['allocated','email_linked']);
+    assert.throws(()=>importConfirmedIdentity(db,{...owner,recordId:'conflicting-import',email:'another@example.invalid'}),/email_already_linked/);assert.equal(db.prepare('SELECT count(*) n FROM user WHERE id=?').get('conflicting-import').n,0);assert.equal(db.prepare('SELECT count(*) n FROM personal_codes WHERE record_id=?').get('conflicting-import').n,0);
+    pass('offline verified identity import is atomic, idempotent and grants no login credentials or session');
+
   } finally {db.close();rmSync(dir,{recursive:true,force:true});}
 }
