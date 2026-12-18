@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node cycle.mjs && node enrollment.mjs && node integrated.mjs",
+    "test": "node cycle.mjs && node enrollment.mjs && node integrated.mjs && node isolation.mjs",
     "test:oauth": "node cycle.mjs",
     "test:enrollment": "node enrollment.mjs",
-    "test:integrated": "node integrated.mjs"
+    "test:integrated": "node integrated.mjs",
+    "test:isolation": "node isolation.mjs"
   },
   "engines": {
     "node": ">=24"

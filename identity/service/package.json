@@ -1,0 +1,1 @@
+{"name":"acorsica-identity-service","version":"0.1.0","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node server.mjs","test":"node test.mjs"},"dependencies":{"better-auth":"1.7.30","@better-auth/cimd":"1.7.30","@better-auth/mcp":"1.7.30","@better-auth/oauth-provider":"1.7.30","nodemailer":"10.6.7"},"devDependencies":{"jose":"6.2.17"}}

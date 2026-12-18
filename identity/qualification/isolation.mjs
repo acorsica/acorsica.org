@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {betterAuth} from 'better-auth';
+import {getMigrations} from 'better-auth/db/migration';
+import {jwt} from 'better-auth/plugins';
+import {mcp,createMcpProtectedRequestHandler} from '@better-auth/mcp';
+import {cimd} from '@better-auth/cimd';
+import {generateKeyPair,exportJWK,SignJWT,createLocalJWKSet,jwtVerify} from 'jose';
+const origin='https://identity.example.invalid',resource='https://resource.example.invalid/mcp';
+const db=new DatabaseSync(':memory:');const mails=new Map();const clients=new Map();
+const pass=test=>console.log(JSON.stringify({test,pass:true}));
+try {
+ for(const name of ['a','b']){const id=`https://${name}.example.invalid/client.json`,redirect=`https://${name}.example.invalid/callback`,key=await generateKeyPair('ES256');clients.set(name,{id,redirect,key,doc:{client_id:id,client_name:name,redirect_uris:[redirect],grant_types:['authorization_code','refresh_token'],response_types:['code'],token_endpoint_auth_method:'private_key_jwt',jwks:{keys:[{...await exportJWK(key.publicKey),alg:'ES256',kid:name,use:'sig'}]}}});}
+ const options={database:db,baseURL:origin,secret:randomBytes(48).toString('base64url'),emailAndPassword:{enabled:true,requireEmailVerification:true},emailVerification:{sendOnSignUp:true,sendVerificationEmail:async ({user,url})=>mails.set(user.email,url)},plugins:[jwt({jwks:{keyPairConfig:{alg:'ES256'}}}),mcp({resource,loginPage:'/login',consentPage:'/consent',scopes:['openid','offline_access','mcp.read'],grantTypes:['authorization_code','refresh_token'],refreshTokenReuseInterval:0}),cimd({metadataProfile:'mcp-2026-07-28',fetchClientMetadataResource:async url=>{const c=[...clients.values()].find(c=>c.id===String(url));assert.ok(c);return Response.json(c.doc);}})],logger:{level:'error'}};
+ await (await getMigrations(options)).runMigrations();const auth=betterAuth(options);
+ async function request(path,{body,form=false,jar=new Map()}={}){const url=new URL(path,origin);assert.equal(url.origin,origin);const headers={origin,cookie:[...jar].map(([k,v])=>`${k}=${v}`).join('; ')};if(body)headers['content-type']=form?'application/x-www-form-urlencoded':'application/json';const r=await auth.handler(new Request(url,{method:body?'POST':'GET',headers,body:body?(form?new URLSearchParams(body):JSON.stringify(body)):undefined,redirect:'manual'}));for(const c of r.headers.getSetCookie()){const [pair]=c.split(';');const i=pair.indexOf('=');jar.set(pair.slice(0,i),pair.slice(i+1));}let data;try{data=await r.json()}catch{}return {status:r.status,location:r.headers.get('location'),data};}
+ const md=(await request('/.well-known/oauth-authorization-server/api/auth')).data;assert.equal(md.client_id_metadata_document_supported,true);
+ async function user(name){const jar=new Map(),email=`${name}@example.invalid`,password=randomBytes(24).toString('base64url');assert.equal((await request('/api/auth/sign-up/email',{jar,body:{email,password,name}})).status,200);await request(mails.get(email),{jar});assert.equal((await request('/api/auth/sign-in/email',{jar,body:{email,password}})).status,200);const s=(await request('/api/auth/get-session',{jar})).data;assert.ok(s.user.emailVerified);return {jar,id:s.user.id};}
+ async function post(c,endpoint,body){const assertion=await new SignJWT({}).setProtectedHeader({alg:'ES256',kid:c.doc.jwks.keys[0].kid}).setIssuer(c.id).setSubject(c.id).setAudience(endpoint).setIssuedAt().setExpirationTime('60s').setJti(randomUUID()).sign(c.key.privateKey);return request(endpoint,{form:true,body:{client_id:c.id,client_assertion_type:'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',client_assertion:assertion,...body}});}
+ async function authorize(u,c){const verifier=randomBytes(32).toString('base64url'),state=randomUUID(),url=new URL(md.authorization_endpoint);url.search=new URLSearchParams({client_id:c.id,redirect_uri:c.redirect,response_type:'code',scope:'openid offline_access mcp.read',resource,state,nonce:randomUUID(),code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'});let r=await request(url,{jar:u.jar});let dest=new URL(r.location??r.data?.url,origin);if(dest.origin===origin&&dest.pathname==='/consent'){r=await request('/api/auth/oauth2/consent',{jar:u.jar,body:{accept:true,oauth_query:dest.search.slice(1)}});assert.equal(r.status,200);dest=new URL(r.data.url);}assert.equal(dest.origin+dest.pathname,c.redirect);assert.equal(dest.searchParams.get('state'),state);r=await post(c,md.token_endpoint,{grant_type:'authorization_code',code:dest.searchParams.get('code'),redirect_uri:c.redirect,code_verifier:verifier,resource});assert.equal(r.status,200,JSON.stringify({error:r.data?.error,description:r.data?.error_description}));return r.data;}
+ const alice=await user('alice'),bob=await user('bob'),a=clients.get('a'),b=clients.get('b');assert.notEqual(alice.id,bob.id);
+ const aa=await authorize(alice,a),ab=await authorize(alice,b),ba=await authorize(bob,a);const jwks=(await request(md.jwks_uri)).data;const keyset=createLocalJWKSet(jwks);
+ for(const [u,c,t] of [[alice,a,aa],[alice,b,ab],[bob,a,ba]]){const {payload}=await jwtVerify(t.access_token,keyset,{issuer:md.issuer,audience:resource});assert.equal(payload.sub,u.id);assert.equal(payload.client_id,c.id);}
+ pass('two humans and two CIMD clients have distinct verified relations');
+ const refresh=(c,t)=>post(c,md.token_endpoint,{grant_type:'refresh_token',refresh_token:t.refresh_token,resource});
+ const revoked=await post(a,md.revocation_endpoint,{token:aa.refresh_token,token_type_hint:'refresh_token'});assert.equal(revoked.status,200);assert.equal((await refresh(a,aa)).data.error,'invalid_grant');pass('revoked A refresh and replay refused');
+ assert.equal((await refresh(b,ab)).status,200);pass('same human, distinct client B remains renewable');assert.equal((await refresh(a,ba)).status,200);pass('different human, same client A remains renewable');
+ // Model of Cogentia's existing current admission, not a new identity-server registry.
+ // Only the verified resource claims are passed to the live application policy.
+ const allowed=new Set([JSON.stringify([alice.id,a.id]),JSON.stringify([alice.id,b.id]),JSON.stringify([bob.id,a.id])]);
+ const handler=createMcpProtectedRequestHandler({issuer:md.issuer,audience:resource,requiredScopes:['mcp.read'],jwksUrl:md.jwks_uri,jwksFetch:async()=>jwks},async(_request,claims)=>allowed.has(JSON.stringify([claims.sub,claims.client_id]))?Response.json({subject:claims.sub}):new Response(null,{status:403}));
+ const access=t=>handler(new Request(resource,{headers:{authorization:'Bearer '+t.access_token}}));for(const t of [aa,ab,ba])assert.equal((await access(t)).status,200);
+ allowed.delete(JSON.stringify([alice.id,a.id]));assert.equal((await access(aa)).status,403);assert.equal((await access(ab)).status,200);assert.equal((await access(ba)).status,200);pass('current admission denies A despite valid JWT while B and other human remain admitted');
+ // The consent-management endpoint must not allow cross-user deletion.
+ const consents=await request('/api/auth/oauth2/get-consents',{jar:alice.jar});assert.equal(consents.status,200);const own=consents.data.find(c=>c.clientId===a.id);assert.ok(own);const denied=await request('/api/auth/oauth2/delete-consent',{jar:bob.jar,body:{id:own.id}});assert.ok(denied.status>=400);pass('another user cannot delete Alice consent');
+}finally{db.close();}
