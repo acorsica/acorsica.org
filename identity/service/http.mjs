@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
-import { toNodeHandler } from 'better-auth/node';
+import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { readFileSync } from 'node:fs';
 const script=readFileSync(new URL('./ui.js',import.meta.url));
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const field=(name,label,type='text')=>`<label>${label}<input name="${name}" type="${type}" required autocomplete="${name==='password'?'current-password':name}"></label>`;
 const password=(autocomplete='new-password')=>`<label>Mot de passe<input name="password" type="password" minlength="8" autocomplete="${autocomplete}" required></label>`;
-export function identityServer({auth,origin,secret,brand='Identity'}) {
+export function identityServer({auth,origin,secret,brand='Identity',registry}) {
  const canonical=new URL(origin);const handler=toNodeHandler(auth);
  const server=createServer(async(req,res)=>{
   const send=(status,body,type='text/plain; charset=utf-8')=>{res.writeHead(status,{'content-type':type,'cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});res.end(body);};
@@ -17,7 +17,13 @@ export function identityServer({auth,origin,secret,brand='Identity'}) {
    const url=new URL(req.url,origin);if(url.origin!==origin)return send(400,'Invalid origin');
    if(url.pathname.startsWith('/api/auth/')||url.pathname.startsWith('/.well-known/')) return await handler(req,res);
    if(req.method!=='GET')return send(405,'Method not allowed');
-   if(url.pathname==='/health')return send(200,JSON.stringify({status:'ok'}),'application/json');
+   if(url.pathname==='/health'){if(registry)await registry.ready();return send(200,JSON.stringify({status:'ok'}),'application/json');}
+   if(url.pathname==='/me'&&registry){
+    const session=await auth.api.getSession({headers:fromNodeHeaders(req.headers),query:{disableCookieCache:true}});
+    if(!session?.user?.emailVerified)return send(401,'Authentification requise');
+    const identity=await registry.getIdentity(session.user.id);
+    return send(identity?200:404,JSON.stringify(identity?{code:identity.code,issuer:identity.issuer}:{error:'identity_not_enrolled'}),'application/json');
+   }
    if(url.pathname==='/ui.js')return send(200,script,'text/javascript; charset=utf-8');
    const q=url.search.slice(1),signed=Boolean(q&&url.searchParams.has('sig'));
    if((url.pathname==='/consent'||signed)&&!await verifyOAuthQueryParams(q,secret))return send(400,'Autorisation expirée ou invalide. Recommencez depuis votre application.');

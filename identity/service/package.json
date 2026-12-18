@@ -8,16 +8,19 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs && node personal-codes.test.mjs",
+    "test": "node test.mjs && node personal-codes.test.mjs && node postgres-registry.test.mjs",
     "test:https": "node https-probe.mjs",
-    "test:3code": "node personal-codes.test.mjs"
+    "test:3code": "node personal-codes.test.mjs",
+    "test:postgres-registry": "node postgres-registry.test.mjs"
   },
   "dependencies": {
-    "better-auth": "1.7.30",
     "@better-auth/cimd": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
-    "nodemailer": "10.6.7"
+    "better-auth": "1.7.30",
+    "kysely": "0.29.10",
+    "nodemailer": "10.6.7",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "jose": "6.2.17"
