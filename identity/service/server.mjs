@@ -5,15 +5,12 @@ import nodemailer from 'nodemailer';
 import { createIdentity } from './provider.mjs';
 import { identityServer } from './http.mjs';
 import { postgresRegistry } from './postgres-registry.mjs';
+import { postgresConnectionConfig } from './postgres-config.mjs';
 process.umask(0o077);
 function config(name){const v=process.env[name];if(!v)throw Error('Missing configuration: '+name);return v;}
 function secretFile(name){const p=config(name);if((statSync(p).mode&0o077)!==0)throw Error('Secret file must not be group/world accessible: '+name);return readFileSync(p,'utf8').trim();}
 function pgConfig(name){
-  const u=new URL(secretFile(name));
-  if(!['postgresql:','postgres:'].includes(u.protocol)||!u.hostname||!u.username)throw Error('Invalid PostgreSQL connection configuration: '+name);
-  // Enforce verified TLS; URL options must not override this requirement.
-  if(u.search||u.hash)throw Error('Unexpected PostgreSQL URL parameters: '+name);
-  return {connectionString:u.href,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:10000,query_timeout:15000,max:4};
+  return postgresConnectionConfig(secretFile(name),process.env.IDENTITY_POSTGRES_CA_FILE);
 }
 const origin=config('IDENTITY_ORIGIN'),secret=secretFile('IDENTITY_SECRET_FILE'),resources=JSON.parse(config('IDENTITY_RESOURCES'));
 const authConfig=pgConfig('IDENTITY_AUTH_DATABASE_URL_FILE'),registryConfig=pgConfig('IDENTITY_REGISTRY_DATABASE_URL_FILE');
