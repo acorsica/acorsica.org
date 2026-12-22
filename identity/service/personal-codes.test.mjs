@@ -22,10 +22,10 @@ if (!isMainThread) {
   const options=()=>({origin,database:db,secret:randomBytes(48).toString('base64url'),resources:['https://resource.example.invalid/mcp'],migrate:true,sendMail:async ({to,url})=>mails.set(to,url)});
   try {
     assert.equal(ALPHABET.length,32);assert.equal(new Set(ALPHABET).size,32);
-    assert.equal(normalizeCode('1k7-m4p-9tx'),'1K7M4P9TX');assert.equal(formatCode('l o7 m4p 9tx'),'107-M4P-9TX');assert.equal(formatCode('3K7M4P9TX'),'3K7-M4P-9TX');
-    for(const invalid of ['1K7-M4P-9TU','1K7-M4P-9T','2K7-M4P-9TX','1K7_M4P_9TX','1K7-M4P-9TXX',null])assert.throws(()=>normalizeCode(invalid));assert.throws(()=>generateCode('2'));
-    for(const kind of ['1','3'])for(let i=0;i<1000;i++){const c=generateCode(kind);assert.equal(c[0],kind);assert.equal(formatCode(c),c);}
-    pass('common class 1/3 format, normalization and random generator alphabet');
+    assert.equal(normalizeCode('1k7-m4p-9tx'),'1K7M4P9TX');assert.equal(formatCode('l o7 m4p 9tx'),'107-M4P-9TX');assert.equal(formatCode('3K7M4P9TX'),'3K7-M4P-9TX');assert.equal(formatCode('2k7 m4p 9tx'),'2K7-M4P-9TX');
+    for(const invalid of ['1K7-M4P-9TU','1K7-M4P-9T','4K7-M4P-9TX','1K7_M4P_9TX','1K7-M4P-9TXX',null])assert.throws(()=>normalizeCode(invalid));assert.throws(()=>generateCode('4'));
+    for(const kind of ['1','2','3'])for(let i=0;i<1000;i++){const c=generateCode(kind);assert.equal(c[0],kind);assert.equal(formatCode(c),c);}
+    pass('common class 1/2/3 format, normalization and random generator alphabet');
     const auth=await createIdentity(options());migratePersonalCodes(db);
     let fixtureIp=0;
     async function request(url,body){return auth.handler(new Request(new URL(url,origin),{method:body?'POST':'GET',headers:{origin,'content-type':'application/json','x-forwarded-for':`192.0.2.${++fixtureIp}`},body:body?JSON.stringify(body):undefined,redirect:'manual'}));}
@@ -42,6 +42,7 @@ if (!isMainThread) {
     let draws=0;assert.deepEqual(allocatePersonalCode(db,bob,{draw:()=>++draws===1?codeA:codeB}),{code:codeB,created:true});assert.equal(draws,2);
     assert.equal(count('personal_codes'),2);assert.equal(count('threecode_events'),2);pass('forced collision redraws and writes exactly one allocation event per identity');
     const noDraw=()=>{throw Error('must not draw again');};assert.deepEqual(allocatePersonalCode(db,alice,{draw:noDraw}),{code:codeA,created:false});assert.equal(count('threecode_events'),2);pass('repeated enrollment is idempotent');
+    assert.throws(()=>allocatePersonalCode(db,carol,{draw:()=> '2G6-H7J-8KM'}),/invalid_personal_code_class/);assert.equal(count('personal_codes'),2);assert.equal(count('threecode_events'),2);pass('class 2 format does not authorize personal class 1 allocation');
     db.exec("CREATE TRIGGER fixture_fail_event BEFORE INSERT ON threecode_events BEGIN SELECT RAISE(ABORT,'fixture event failure'); END;");assert.throws(()=>allocatePersonalCode(db,carol,{draw:()=>codeC}),/fixture event failure/);assert.equal(count('personal_codes'),2);assert.equal(count('threecode_events'),2);db.exec('DROP TRIGGER fixture_fail_event');
     assert.throws(()=>allocatePersonalCode(db,carol,{draw:()=>codeA}),/3code_allocation_exhausted/);assert.equal(count('personal_codes'),2);assert.equal(count('threecode_events'),2);pass('failed journal write and exhausted draws leave no orphan reservation or event');
     function concurrent(recordId,draws){return new Promise((resolve,reject)=>{const w=new Worker(new URL(import.meta.url),{workerData:{path,recordId,draws}});w.once('message',resolve);w.once('error',reject);w.once('exit',code=>{if(code)reject(Error(`worker exit ${code}`));});});}
