@@ -11,16 +11,17 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createIdentity } from './provider.mjs';
 import { identityServer } from './http.mjs';
+import { fixtureAccount } from './test-fixtures.mjs';
 const exec=promisify(execFile), dir=mkdtempSync(join(tmpdir(),'identity-tls-'));
 const origin='https://id.acorsica.org', resource='https://cogentia.fractavolta.com/mcp';
 const secret=randomBytes(48).toString('base64url'),db=new DatabaseSync(join(dir,'identity.sqlite'));
-const mails=[];let server,proxy;
+let server,proxy;
 async function port(){const s=createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const p=s.address().port;await new Promise(r=>s.close(r));return p;}
 try{
  const backend=await port(), edge=await port();
  const cert=join(dir,'cert.pem'),key=join(dir,'key.pem');
  await exec('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=id.acorsica.org','-addext','subjectAltName=DNS:id.acorsica.org','-keyout',key,'-out',cert]);
- const auth=await createIdentity({origin,database:db,secret,resources:[resource],migrate:true,sendMail:async m=>mails.push(m)});
+ const auth=await createIdentity({origin,database:db,secret,resources:[resource],migrate:true});
  server=identityServer({auth,origin,secret,brand:'Identity TLS fixture'});server.listen(backend,'127.0.0.1');await once(server,'listening');
  const config=join(dir,'Caddyfile');writeFileSync(config,`{\n admin off\n auto_https disable_redirects\n}\nhttps://id.acorsica.org:${edge} {\n bind 127.0.0.1\n tls ${cert} ${key}\n request_body {\n  max_size 64KB\n }\n reverse_proxy 127.0.0.1:${backend} {\n  header_up Host id.acorsica.org\n }\n}\n`);
  mkdirSync(join(dir,'data'));mkdirSync(join(dir,'config'));
@@ -30,5 +31,10 @@ try{
  let health;for(let i=0;i<30&&!health;i++){try{health=await request('/health')}catch{await new Promise(r=>setTimeout(r,150));}}assert.equal(health?.data?.status,'ok');
  const discovery=await request('/.well-known/oauth-authorization-server/api/auth');assert.equal(discovery.status,200);assert.equal(discovery.data.issuer,origin+'/api/auth');assert.equal(discovery.data.client_id_metadata_document_supported,true);assert.ok(discovery.data.token_endpoint.startsWith(origin+'/'));console.log('PASS canonical HTTPS issuer and CIMD discovery behind Caddy');
  const oidc=await request('/api/auth/.well-known/openid-configuration');assert.equal(oidc.status,200);assert.equal(oidc.data.issuer,discovery.data.issuer);console.log('PASS OIDC metadata canonical origin');
- const email='tls-fixture@example.invalid',password=randomBytes(24).toString('base64url');assert.equal((await request('/api/auth/sign-up/email',{email,password,name:'TLS fixture',callbackURL:origin+'/login'})).status,200);assert.equal(mails.length,1);const mailURL=new URL(mails[0].url);assert.equal(mailURL.origin,origin);assert.ok([200,302,303].includes((await request(mailURL)).status));assert.equal((await request('/api/auth/sign-in/email',{email,password})).status,200);const {readFileSync}=await import('node:fs');const header=readFileSync(join(dir,'headers'),'utf8');assert.match(header,/set-cookie:.*secure/i);assert.match(header,/set-cookie:.*httponly/i);assert.ok((await request('/api/auth/get-session')).data.user.emailVerified);console.log('PASS HTTPS verification link and secure authenticated cookie through Caddy');
+ const email='tls-fixture@example.invalid',password=randomBytes(24).toString('base64url');
+ assert.equal((await request('/api/auth/sign-up/email',{email,password,name:'TLS fixture'})).status,404);
+ await fixtureAccount(auth,{name:'TLS fixture',email,password,verified:true});
+ assert.equal((await request('/api/auth/sign-in/email',{email,password})).status,200);
+ const {readFileSync}=await import('node:fs');const header=readFileSync(join(dir,'headers'),'utf8');assert.match(header,/set-cookie:.*secure/i);assert.match(header,/set-cookie:.*httponly/i);assert.ok((await request('/api/auth/get-session')).data.user.emailVerified);console.log('PASS SMTP-free HTTPS sign-in for verified fixture and secure authenticated cookie through Caddy');
+
 }finally{if(proxy&&proxy.exitCode===null){proxy.kill('SIGTERM');await once(proxy,'exit');}if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}db.close();rmSync(dir,{recursive:true,force:true});}

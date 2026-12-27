@@ -8,6 +8,7 @@ import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {formatCode,normalizeCode,generateCode,ALPHABET} from './threecode.mjs';
 import {allocatePersonalCode,migratePersonalCodes,linkVerifiedEmail,resolveVerifiedEmail,importConfirmedIdentity} from './personal-codes.mjs';
 import {createIdentity} from './provider.mjs';
+import {fixtureAccount} from './test-fixtures.mjs';
 
 function open(path) {const db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;');return db;}
 if (!isMainThread) {
@@ -18,8 +19,8 @@ if (!isMainThread) {
   const pass=test=>console.log(JSON.stringify({test,pass:true}));
   const dir=mkdtempSync(join(tmpdir(),'identity-class1-')),path=join(dir,'identity.sqlite');
   let db=open(path);db.exec('PRAGMA journal_mode=WAL;');
-  const origin='https://identity.example.invalid',mails=new Map();
-  const options=()=>({origin,database:db,secret:randomBytes(48).toString('base64url'),resources:['https://resource.example.invalid/mcp'],migrate:true,sendMail:async ({to,url})=>mails.set(to,url)});
+  const origin='https://identity.example.invalid';
+  const options=()=>({origin,database:db,secret:randomBytes(48).toString('base64url'),resources:['https://resource.example.invalid/mcp'],migrate:true});
   try {
     assert.equal(ALPHABET.length,32);assert.equal(new Set(ALPHABET).size,32);
     assert.equal(normalizeCode('1k7-m4p-9tx'),'1K7M4P9TX');assert.equal(formatCode('l o7 m4p 9tx'),'107-M4P-9TX');assert.equal(formatCode('3K7M4P9TX'),'3K7-M4P-9TX');assert.equal(formatCode('2k7 m4p 9tx'),'2K7-M4P-9TX');
@@ -27,12 +28,14 @@ if (!isMainThread) {
     for(const kind of ['1','2','3'])for(let i=0;i<1000;i++){const c=generateCode(kind);assert.equal(c[0],kind);assert.equal(formatCode(c),c);}
     pass('common class 1/2/3 format, normalization and random generator alphabet');
     const auth=await createIdentity(options());migratePersonalCodes(db);
-    let fixtureIp=0;
-    async function request(url,body){return auth.handler(new Request(new URL(url,origin),{method:body?'POST':'GET',headers:{origin,'content-type':'application/json','x-forwarded-for':`192.0.2.${++fixtureIp}`},body:body?JSON.stringify(body):undefined,redirect:'manual'}));}
-    async function create(name,verify=true){const email=`${name}@example.invalid`,password=randomBytes(24).toString('base64url');const r=await request('/api/auth/sign-up/email',{name,email,password});assert.equal(r.status,200);const row=db.prepare('SELECT id,emailVerified FROM user WHERE email=?').get(email);assert.ok(row);assert.equal(row.emailVerified,0);if(verify){assert.ok(mails.has(email));await request(mails.get(email));assert.equal(db.prepare('SELECT emailVerified FROM user WHERE id=?').get(row.id).emailVerified,1);}return row.id;}
+    async function create(name,verify=true){
+      const user=await fixtureAccount(auth,{name,email:`${name}@example.invalid`,password:randomBytes(24).toString('base64url'),verified:verify});
+      const row=db.prepare('SELECT id,emailVerified FROM user WHERE email=?').get(user.email);
+      assert.equal(row.emailVerified,Number(verify));return row.id;
+    }
     const alice=await create('alice',false),bob=await create('bob'),carol=await create('carol'),dan=await create('dan'),eve=await create('eve');
     const count=table=>db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
-    assert.throws(()=>allocatePersonalCode(db,alice),/verified_user_required/);assert.throws(()=>allocatePersonalCode(db,'not-a-user'),/verified_user_required/);assert.equal(count('personal_codes'),0);assert.equal(count('threecode_events'),0);await request(mails.get('alice@example.invalid'));
+    assert.throws(()=>allocatePersonalCode(db,alice),/verified_user_required/);assert.throws(()=>allocatePersonalCode(db,'not-a-user'),/verified_user_required/);assert.equal(count('personal_codes'),0);assert.equal(count('threecode_events'),0);db.prepare('UPDATE user SET emailVerified=1 WHERE id=?').run(alice); // Synthetic proof transition only; C2 remains to implement.
     pass('only an existing verified Better Auth user can receive a code');
     // Better Auth remains the single email directory; its SQL uniqueness is real.
     assert.throws(()=>db.prepare('UPDATE user SET email=? WHERE id=?').run('alice@example.invalid',bob),/UNIQUE/i);

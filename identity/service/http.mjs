@@ -15,6 +15,7 @@ export function identityServer({auth,origin,secret,brand='Identity',registry}) {
    // The listener is loopback-only. The canonical configured origin wins over incoming proxy headers.
    req.headers['x-forwarded-proto']=canonical.protocol.slice(0,-1);delete req.headers['x-forwarded-host'];
    const url=new URL(req.url,origin);if(url.origin!==origin)return send(400,'Invalid origin');
+   if(url.pathname.startsWith('/api/auth/reset-password/')) return send(404,'Not found');
    if(url.pathname.startsWith('/api/auth/')||url.pathname.startsWith('/.well-known/')) return await handler(req,res);
    if(req.method!=='GET')return send(405,'Method not allowed');
    if(url.pathname==='/health'){if(registry)await registry.ready();return send(200,JSON.stringify({status:'ok'}),'application/json');}
@@ -29,11 +30,9 @@ export function identityServer({auth,origin,secret,brand='Identity',registry}) {
    if((url.pathname==='/consent'||signed)&&!await verifyOAuthQueryParams(q,secret))return send(400,'Autorisation expirée ou invalide. Recommencez depuis votre application.');
    let content;
    switch(url.pathname){
-    case '/': content='<p>Une identité, plusieurs applications.</p><p><a href="/login">Se connecter</a> · <a href="/signup">Créer un compte</a> · <a href="/recover">Récupérer un compte</a></p>';break;
-    case '/login': content=`<form data-action="login">${field('email','Adresse électronique','email')}${password('current-password')}<button>Se connecter</button></form><p><a id="signup" href="/signup">Créer un compte</a> · <a href="/recover">Mot de passe oublié</a></p>`;break;
-    case '/signup': content=`<form data-action="signup">${field('name','Nom')}${field('email','Adresse électronique','email')}${password()}<button>Créer mon identité</button></form><p>La vérification de votre adresse électronique est nécessaire.</p><p><a href="/login${signed?'?'+escape(q):''}">Revenir à la connexion</a></p>`;break;
-    case '/recover': content=`<form data-action="recover">${field('email','Adresse électronique','email')}<button>Demander un lien de récupération</button></form>`;break;
-    case '/reset': content=`<form data-action="reset">${password()}<button>Changer le mot de passe</button></form>`;break;
+    case '/': content='<p>Une identité, plusieurs applications.</p><p><a href="/login">Se connecter</a></p><p>La création et la récupération de comptes par courrier entrant ne sont pas encore disponibles.</p>';break;
+    case '/login': content=`<form data-action="login">${field('email','Adresse électronique','email')}${password('current-password')}<button>Se connecter</button></form><p>La création et la récupération de comptes ne sont pas encore disponibles.</p>`;break;
+    case '/signup': case '/recover': case '/reset': return send(503,'Enrôlement et récupération par courrier entrant non encore disponibles.');
     case '/consent': content=`<p>Application cliente : <strong>${escape(url.searchParams.get('client_id')||'')}</strong></p><p>Ressource : ${escape(url.searchParams.get('resource')||'')}</p><p>Accès demandé : ${escape(url.searchParams.get('scope')||'')}</p><form data-action="consent"><button name="accept" value="yes">Autoriser</button> <button name="accept" value="no">Refuser</button></form><p>Cette autorisation ne constitue pas un mandat COP.</p>`;break;
     default:return send(404,'Not found');
    }

@@ -19,7 +19,6 @@
     "@better-auth/oauth-provider": "1.7.30",
     "better-auth": "1.7.30",
     "kysely": "0.29.10",
-    "nodemailer": "10.6.7",
     "pg": "8.23.1"
   },
   "devDependencies": {
