@@ -74,3 +74,25 @@ et la vraie création de credentials Better Auth ; elle ne constitue pas un méc
 d'enrôlement ou une autorisation d'usage d'une identité réelle. Aucun helper de fixture
 n'est importé par le runtime. Les tests OAuth/CIMD des comptes déjà vérifiés peuvent
 progresser indépendamment de C2. Voir #1 et le plan de [Cogentia #368](https://github.com/JeanHuguesRobert/cogentia/issues/368#issuecomment-8121024301).
+
+
+### Migration PostgreSQL sous privilèges minimaux — 27 décembre 2026
+
+Better Auth 1.7.30 ajoute `CREATE SCHEMA IF NOT EXISTS` à sa migration initiale
+lorsque `database.schemaName` est fourni. Cette instruction requiert CREATE sur
+la base, même lorsque le schéma existe déjà (échec SQLSTATE 42501 observé).
+Le rôle d'authentification conserve ses privilèges limités au schéma privé
+pré-provisionné. Chaque nouvelle session PostgreSQL du pool d'authentification
+fixe `search_path` à `identity_auth` et vérifie `current_schema()` avant
+utilisation. La migration Better Auth résout ainsi le schéma existant sans
+demander sa création ; aucun repli sur `public` ou `auth` n'est admis.
+La connexion distincte du registre ne change pas.
+
+Reality Test Fracta2 : migration réelle de 12 tables dans `identity_auth`,
+démarrage et redémarrage du lanceur sur loopback sans SMTP, découverte
+OAuth/CIMD/OIDC correcte. Aucun utilisateur Better Auth créé, une identité
+dans le registre inchangé ; ni CREATE sur la base ni CREATE dans public ni
+accès au registre pour le rôle d'authentification. Reçu
+`f6cabd28-eef0-4da8-bb98-8f9e17aa4df2`. Le processus de qualification et ses
+credentials temporaires ont été retirés. L'installation permanente relève
+d'Operium ; la preuve de connexion OAuth réelle reste à établir.

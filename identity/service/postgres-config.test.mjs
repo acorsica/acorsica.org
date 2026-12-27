@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { postgresConnectionConfig } from './postgres-config.mjs';
+import { postgresConnectionConfig, postgresAuthConnectionConfig, pinIdentityAuthSchema } from './postgres-config.mjs';
 const uri='postgresql://test:fixture@db.example.invalid:5432/postgres';
 const dir=mkdtempSync(join(tmpdir(),'identity-pg-ca-'));
 try {
@@ -19,4 +19,12 @@ try {
   const bad=join(dir,'bad.pem');writeFileSync(bad,'invalid');
   assert.throws(()=>postgresConnectionConfig(uri,bad));
   console.log('PASS PostgreSQL explicit CA, default TLS, and fail-closed configuration');
+  const calls=[];
+  const pinned=postgresAuthConnectionConfig(uri,ca);
+  assert.equal(pinned.onConnect,pinIdentityAuthSchema);
+  assert.equal(postgresConnectionConfig(uri,ca).onConnect,undefined);
+  await pinned.onConnect({query:async sql=>{calls.push(sql);return {rows:[{schema:'identity_auth'}]};}});
+  assert.deepEqual(calls,['SET search_path TO identity_auth','SELECT pg_catalog.current_schema() AS schema']);
+  for (const schema of ['public','auth',null]) await assert.rejects(()=>pinned.onConnect({query:async()=>({rows:[{schema}]})}),/Private identity_auth schema unavailable/);
+  console.log('PASS auth session pins pre-provisioned schema, rejects fallback; registry unchanged');
 } finally {rmSync(dir,{recursive:true,force:true});}
