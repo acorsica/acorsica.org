@@ -1,4 +1,4 @@
-import { readFileSync,statSync } from 'node:fs';
+import { readSecretFile } from './secret-file.mjs';
 import pg from 'pg';
 import { PostgresDialect } from 'kysely';
 import { createIdentity } from './provider.mjs';
@@ -7,7 +7,7 @@ import { postgresRegistry } from './postgres-registry.mjs';
 import { postgresConnectionConfig, postgresAuthConnectionConfig } from './postgres-config.mjs';
 process.umask(0o077);
 function config(name){const v=process.env[name];if(!v)throw Error('Missing configuration: '+name);return v;}
-function secretFile(name){const p=config(name);if((statSync(p).mode&0o077)!==0)throw Error('Secret file must not be group/world accessible: '+name);return readFileSync(p,'utf8').trim();}
+function secretFile(name){return readSecretFile(config(name),name);}
 function pgConfig(name){
   return postgresConnectionConfig(secretFile(name),process.env.IDENTITY_POSTGRES_CA_FILE);
 }

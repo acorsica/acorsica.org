@@ -96,3 +96,15 @@ accès au registre pour le rôle d'authentification. Reçu
 `f6cabd28-eef0-4da8-bb98-8f9e17aa4df2`. Le processus de qualification et ses
 credentials temporaires ont été retirés. L'installation permanente relève
 d'Operium ; la preuve de connexion OAuth réelle reste à établir.
+
+### Permanent systemd startup — 31 December 2026
+
+A real installation under the permanent v15 mandate exposed an overly strict
+secret-file mode check. On systemd 255, `DynamicUser=yes` with `LoadCredential`
+presents a root-owned credential as 0440 inside a root-owned 0550 directory
+with a unit-specific ACL. The original source file remains 0600. A transient
+unit using a synthetic credential reproduced the layout. The launcher now
+accepts that protected systemd layout only inside `CREDENTIALS_DIRECTORY`;
+ordinary group/world-readable secret files remain rejected. No credential
+value was disclosed or rotated. The actual identity unit recovered and its
+loopback health and OAuth discovery succeeded.
